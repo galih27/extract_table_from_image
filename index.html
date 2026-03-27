@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Service Monitoring System - Triple Input Fixed</title>
+    <script src="https://cdn.sheetjs.com/xlsx-latest/package/dist/xlsx.full.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+    
+    <style>
+        /* Menggabungkan style dashboard utama dan sistem scan */
+        body { font-family: 'Segoe UI', sans-serif; margin: 20px; background-color: #f8f9fa; }
+        .container { max-width: 100%; background: #fff; padding: 20px; border-radius: 8px; box-shadow: 0 2px 10px rgba(0,0,0,0.1); }
+        h2 { color: #007bff; border-bottom: 2px solid #007bff; padding-bottom: 10px; }
+        
+        .control-panel { background: #e9ecef; padding: 15px; border-radius: 6px; margin-bottom: 20px; display: flex; flex-wrap: wrap; gap: 15px; align-items: flex-end; }
+        .filter-group { display: flex; flex-direction: column; gap: 5px; }
+        label { font-weight: bold; font-size: 13px; }
+        
+        .btn-action { padding: 8px 15px; border-radius: 4px; border: none; font-size: 12px; font-weight: bold; cursor: pointer; color: white; }
+        .btn-scan { background-color: #17a2b8; }
+        .btn-download { background-color: #dc3545; }
+        
+        .main-dashboard { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-bottom: 30px; }
+        .column-header { text-align: center; padding: 10px; border-radius: 6px; font-weight: bold; margin-bottom: 15px; }
+        .col-multi-in { background-color: #fff0f5; border: 2px solid #ffc0cb; color: #d02090; }
+        .col-multi-out { background-color: #f0f8ff; border: 2px solid #add8e6; color: #007bff; }
+        
+        table { width: 100%; border-collapse: collapse; font-size: 11px; margin-top: 10px; }
+        th { background-color: #007bff; color: white; padding: 10px; text-align: left; }
+        td { padding: 8px; border-bottom: 1px solid #dee2e6; }
+        .editable-cell { background-color: #fffde7; border: 1px dashed #ffd54f !important; }
+
+        #loadingOverlay { display: none; position: fixed; top:0; left:0; width:100%; height:100%; background: rgba(0,0,0,0.7); z-index:9999; color:white; flex-direction:column; align-items:center; justify-content:center; }
+        .spinner { border: 4px solid #f3f3f3; border-top: 4px solid #3498db; border-radius: 50%; width: 40px; height: 40px; animation: spin 1s linear infinite; margin-bottom: 10px; }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+    </style>
+</head>
+<body>
+
+<div id="loadingOverlay">
+    <div class="spinner"></div>
+    <p><b>Sedang Memproses Gambar...</b></p>
+    <small id="statusDetail">Mengirim data ke server ExtractTable</small>
+</div>
+
+<div id="captureArea" class="container">
+    <h2>Monitoring Service - Triple Input System</h2>
+    
+    <div class="control-panel">
+        <div class="filter-group">
+            <label>1. File Excel Utama:</label>
+            <input type="file" id="fileInput1" accept=".xlsx, .xls" />
+        </div>
+        <div class="filter-group">
+            <label>2. File Excel Eksternal:</label>
+            <input type="file" id="fileInput2" accept=".xlsx, .xls" />
+        </div>
+        <div class="filter-group">
+            <label>3. Scan Gambar Surat Tugas:</label>
+            <input type="file" id="imageInput" accept="image/*" />
+        </div>
+        <div class="filter-group">
+            <button class="btn-action btn-download" onclick="downloadImage()">SIMPAN PNG</button>
+        </div>
+    </div>
+
+    <div id="dashboardWrapper" class="main-dashboard">
+        <div class="column">
+            <div class="column-header col-multi-in">MULTI IN</div>
+            <div id="listMultiIn"></div>
+        </div>
+        <div class="column">
+            <div class="column-header col-multi-out">MULTI OUT</div>
+            <div id="listMultiOut"></div>
+        </div>
+    </div>
+
+    <div class="table-container">
+        <table id="excelTable">
+            <thead>
+                <tr>
+                    <th>TGL SERVICE</th>
+                    <th>NOMOR CASE</th>
+                    <th>NAMA PEMILIK</th>
+                    <th>KELUHAN / ALAMAT</th>
+                    <th>STATUS</th>
+                    <th>KETERANGAN (EDITABLE)</th>
+                    <th>TEKNISI</th>
+                </tr>
+            </thead>
+            <tbody id="tableBody"></tbody>
+        </table>
+    </div>
+</div>
+
+<script>
+    const API_KEY = "CemORD04U2o0k7kAiPx57WwXuDQIgoOgWghGN1eP";
+    let allData = [];
+
+    // Handler untuk Scan Gambar
+    document.getElementById('imageInput').addEventListener('change', async (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+
+        const overlay = document.getElementById('loadingOverlay');
+        const statusDetail = document.getElementById('statusDetail');
+        overlay.style.display = 'flex';
+
+        const formData = new FormData();
+        formData.append('file', file);
+
+        try {
+            // Langsung ke API (Pastikan dijalankan di Local Server/Hosting)
+            const response = await fetch('https://validator.extracttable.com/', {
+                method: 'POST',
+                headers: { 'x-api-key': API_KEY },
+                body: formData
+            });
+
+            if (!response.ok) throw new Error("API Error: " + response.status);
+
+            const result = await response.json();
+            if (result.Tables && result.Tables.length > 0) {
+                processScanData(result.Tables[0].TableData);
+            }
+        } catch (err) {
+            alert("Gagal koneksi API: " + err.message + "\n\nSaran: Jalankan file ini menggunakan 'Live Server' di VS Code.");
+        } finally {
+            overlay.style.display = 'none';
+        }
+    });
+
+    function processScanData(rows) {
+        const tbody = document.getElementById('tableBody');
+        // Index berdasarkan format Surat Tugas Anda
+        rows.forEach((row, idx) => {
+            if (idx === 0 || !row[1]) return; // Lewati header
+
+            const tr = document.createElement('tr');
+            tr.innerHTML = `
+                <td>27/03/2026</td>
+                <td>${row[1] || 'SCAN-ERROR'}</td>
+                <td>${row[7] || 'PERIKSA NAMA'}</td>
+                <td>${row[4] || '-'} | ${row[9] || '-'}</td>
+                <td style="color: blue; font-weight: bold;">NEW</td>
+                <td contenteditable="true" class="editable-cell">-</td>
+                <td>GALIH SURYO WIBOWO</td>
+            `;
+            tbody.prepend(tr); // Tambah hasil scan ke baris paling atas
+        });
+    }
+
+    // Fungsi simulasi untuk Excel (tetap menggunakan logika Anda sebelumnya)
+    document.getElementById('fileInput1').addEventListener('change', (e) => handleExcel(e));
+    document.getElementById('fileInput2').addEventListener('change', (e) => handleExcel(e));
+
+    function handleExcel(e) {
+        const file = e.target.files[0];
+        const reader = new FileReader();
+        reader.onload = (evt) => {
+            const data = new Uint8Array(evt.target.result);
+            const workbook = XLSX.read(data, {type: 'array'});
+            const sheet = XLSX.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]]);
+            renderTable(sheet);
+        };
+        reader.readAsArrayBuffer(file);
+    }
+
+    function renderTable(data) {
+        const tbody = document.getElementById('tableBody');
+        data.forEach(row => {
+            const tr = document.createElement('tr');
+            tr.innerHTML = `
+                <td>${row["Tanggal Service"] || '-'}</td>
+                <td>${row["Nomor Service Call"] || '-'}</td>
+                <td>${row["Nama Pemilik"] || '-'}</td>
+                <td>${row["Deskripsi Keluhan"] || '-'}</td>
+                <td>${row["Status Pengerjaan"] || 'NEW'}</td>
+                <td contenteditable="true" class="editable-cell">${row["Keterangan"] || '-'}</td>
+                <td>${row["Nama Teknisi"] || '-'}</td>
+            `;
+            tbody.appendChild(tr);
+        });
+    }
+
+    async function downloadImage() {
+        const area = document.getElementById('captureArea');
+        const canvas = await html2canvas(area, { scale: 2 });
+        const link = document.createElement('a');
+        link.download = `Monitoring_Service_${Date.now()}.jpg`;
+        link.href = canvas.toDataURL("image/jpeg", 0.9);
+        link.click();
+    }
+</script>
+</body>
+</html>
